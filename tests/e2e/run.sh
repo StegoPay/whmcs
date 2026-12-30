@@ -1,15 +1,20 @@
 #!/bin/sh
 # End-to-end: the real module and callback files on PHP's web server, in a stand-in WHMCS, against a stand-in API.
 # Usage: tests/e2e/run.sh /path/to/vendor/autoload.php   (composer require illuminate/database)
+# With STEGOPAY_TEST_KEY and STEGOPAY_TEST_WEBHOOK_SECRET set, it runs against the real StegoPay test mode instead.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
 W=$(mktemp -d); WP=; AP=; trap 'kill $WP $AP 2>/dev/null; rm -rf "$W"' EXIT
 mkdir -p "$HERE/root"; rm -rf "$HERE/root"/*; cp -R "$HERE/whmcs/." "$HERE/root/"; mkdir -p "$HERE/root/modules"; cp -R "$REPO/modules/gateways" "$HERE/root/modules/"
 export E2E_AUTOLOAD="$1" E2E_DB="$W/whmcs.sqlite" E2E_PARAMS="$W/params.json" E2E_API_STATE="$W/api.json"
 export E2E_SYSTEMURL=http://127.0.0.1:8471 STEGOPAY_WHMCS_ALLOW_LOCAL_HTTP=1
-SECRET=whsec_e2e_test
+if [ -n "${STEGOPAY_TEST_KEY:-}" ]; then
+  REAL=1; KEY=$STEGOPAY_TEST_KEY; SECRET=$STEGOPAY_TEST_WEBHOOK_SECRET; API=https://api.stegopay.com
+else
+  REAL=; KEY=stego_test_e2e; SECRET=whsec_e2e_test; API=http://127.0.0.1:8472
+fi
 touch "$W/whmcs.sqlite"
-printf '{"testMode":"on","testApiKey":"stego_test_e2e","testWebhookSecret":"%s","liveApiKey":"","liveWebhookSecret":"whsec_live_e2e","acceptLate":"on","apiBase":"http://127.0.0.1:8472"}' "$SECRET" > "$E2E_PARAMS"
+printf '{"testMode":"on","testApiKey":"%s","testWebhookSecret":"%s","liveApiKey":"","liveWebhookSecret":"whsec_live_e2e","acceptLate":"on","apiBase":"%s"}' "$KEY" "$SECRET" "$API" > "$E2E_PARAMS"
 php -r '
 require getenv("E2E_AUTOLOAD"); $db=new Illuminate\Database\Capsule\Manager(); $db->addConnection(["driver"=>"sqlite","database"=>getenv("E2E_DB")]); $db->setAsGlobal();
 $s=$db::schema();
@@ -37,10 +42,13 @@ echo "ok   button rendered"
 
 # 2. Customer clicks it: 303 to the checkout, USD 50.00 asked
 LOC=$(eval curl -s -o /dev/null -w '%{http_code}\ %{redirect_url}' $ARGS "$E2E_SYSTEMURL/modules/gateways/callback/stegopay.php")
-[ "$LOC" = "303 https://pay.example/checkout/pay_e2e1" ] || fail "pay redirect: $LOC"
-php -r '$s=json_decode(file_get_contents(getenv("E2E_API_STATE")),true)["payments"]["pay_e2e1"]; exit($s["amount_usd"]==="50.00" && $s["metadata"]["currency"]==="EUR" && $s["metadata"]["amount"]==="46.00" ? 0 : 1);' || fail "payment body"
+case "$LOC" in "303 "*/checkout/pay_*) ;; *) fail "pay redirect: $LOC";; esac
+CHECKOUT=${LOC#303 }; PID=${CHECKOUT##*/}
+api() { curl -s -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' "$@"; }
+if [ -n "$REAL" ]; then PAY=$(api "$API/v1/payments/$PID"); else PAY=$(php -r 'echo json_encode(json_decode(file_get_contents(getenv("E2E_API_STATE")),true)["payments"][$argv[1]]);' "$PID"); fi
+echo "$PAY" | php -r '$s=json_decode(stream_get_contents(STDIN),true); exit($s["amount_usd"]==="50.00" && $s["metadata"]["currency"]==="EUR" && $s["metadata"]["amount"]==="46.00" && $s["description"]==="Invoice #1" ? 0 : 1);' || fail "payment body: $PAY"
 LOC2=$(eval curl -s -o /dev/null -w '%{redirect_url}' $ARGS "$E2E_SYSTEMURL/modules/gateways/callback/stegopay.php")
-[ "$LOC2" = "https://pay.example/checkout/pay_e2e1" ] || fail "second click made a new payment: $LOC2"
+[ "$LOC2" = "$CHECKOUT" ] || fail "second click made a new payment: $LOC2"
 echo "ok   pay button -> checkout (EUR 46.00 = USD 50.00), second click reuses it"
 
 # 3. Tampered button
@@ -49,7 +57,7 @@ BAD=$(eval curl -s -o /dev/null -w '%{http_code}' $(echo "$ARGS" | sed 's/amount
 echo "ok   tampered amount refused"
 
 # 4. Webhook before it is really paid: ignored
-hook() { TS=$(date +%s); BODY="{\"event_id\":\"e$2\",\"type\":\"$1\",\"created_at\":\"x\",\"data\":{\"payment_id\":\"pay_e2e1\"}}"
+hook() { TS=$(date +%s); BODY="{\"event_id\":\"e$2\",\"type\":\"$1\",\"created_at\":\"x\",\"data\":{\"payment_id\":\"$PID\"}}"
   SIG=$(printf '%s' "$TS.$BODY" | openssl dgst -sha256 -hmac "${3:-$SECRET}" -r | cut -d' ' -f1)
   curl -s -w ' %{http_code}' -H "X-Stego-Timestamp: $TS" -H "X-Stego-Signature: $SIG" -H 'Content-Type: application/json' --data-binary "$BODY" "$E2E_SYSTEMURL/modules/gateways/callback/stegopay.php"; }
 R=$(hook payment.paid 1); [ "$R" = "ignored 200" ] || fail "unpaid webhook: $R"
@@ -57,11 +65,16 @@ R=$(hook payment.paid 2 wrong-secret); [ "$R" = "bad signature 401" ] || fail "b
 echo "ok   forged and premature webhooks change nothing"
 
 # 5. Paid: invoice marked paid once, in euros
-curl -s "http://127.0.0.1:8472/__pay?id=pay_e2e1" >/dev/null
+if [ -n "$REAL" ]; then
+  R=$(api -X POST -d '{}' "$API/v1/test/payments/$PID/pay"); echo "$R" | grep -q '"status":"paid"' || fail "test pay: $R"
+  echo "     (StegoPay test mode paid it: $(echo "$R" | php -r '$p=json_decode(stream_get_contents(STDIN),true); echo $p["asset"]," ",$p["amount"];'))"
+else
+  curl -s "http://127.0.0.1:8472/__pay?id=$PID" >/dev/null
+fi
 R=$(hook payment.paid 3); [ "$R" = "ok 200" ] || fail "paid webhook: $R"
 R=$(hook payment.paid 3); [ "$R" = "already recorded 200" ] || fail "retry: $R"
 [ "$(q "select status from tblinvoices where id=1")" = '[{"status":"Paid"}]' ] || fail "invoice not paid"
-A=$(q "select invoiceid, transid, amountin, gateway from tblaccounts"); echo "$A" | grep -q '"transid":"pay_e2e1","amountin":46' || fail "accounts: $A"
+A=$(q "select invoiceid, transid, amountin, gateway from tblaccounts"); echo "$A" | grep -q "\"transid\":\"$PID\",\"amountin\":46" || fail "accounts: $A"
 [ "$(q "select count(*) n from tblaccounts")" = '[{"n":1}]' ] || fail "paid twice"
 echo "ok   paid webhook: invoice #1 Paid, 46.00 EUR recorded once ($A)"
 
@@ -69,4 +82,4 @@ echo "ok   paid webhook: invoice #1 Paid, 46.00 EUR recorded once ($A)"
 R=$(eval curl -s -o /dev/null -w '%{http_code}' $ARGS "$E2E_SYSTEMURL/modules/gateways/callback/stegopay.php"); [ "$R" = "400" ] || fail "paid invoice got $R"
 echo "ok   paid invoice gets no new checkout"
 echo "gateway log: $(q "select result from tblgatewaylog")"
-echo "e2e: all passed"
+echo "e2e: all passed${REAL:+ (real StegoPay test mode)}"
