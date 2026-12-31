@@ -163,11 +163,22 @@ $t('no USD currency in WHMCS: refused with a setup note', function () {
 
 // ---------------------------------------------------------------- pay button
 
-$t('button never names the payment company and escapes everything', function () use ($params) {
-    $html = Gateway::button($params + ['invoiceid' => 42, 'amount' => '10', 'currency' => 'EUR',
+$t('button escapes everything; with "Powered by" off it names no payment company', function () use ($params) {
+    $html = Gateway::button(['poweredBy' => ''] + $params + ['invoiceid' => 42, 'amount' => '10', 'currency' => 'EUR',
                                        'returnurl' => 'https://x/"><script>', 'langpaynow' => '<b>Pay</b>'], 'https://x/cb.php');
     ok(stripos($html, 'stego') === false, 'brand visible');
     ok(strpos($html, '<script>') === false && strpos($html, '<b>') === false, 'not escaped');
+});
+
+$t('button: the small "Powered by StegoPay" line under it, on by default (also when never saved)', function () use ($params) {
+    $line = Gateway::poweredBy(['powered_by' => true]);
+    foreach ([[], ['poweredBy' => 'on']] as $extra) {
+        $html = Gateway::button($extra + $params + ['invoiceid' => 42, 'amount' => '10', 'currency' => 'EUR', 'returnurl' => 'https://x'], 'https://x/cb.php');
+        eq(substr($html, -strlen($line)), $line);
+        ok(strpos($html, '</form>' . $line) !== false, 'after the form');
+    }
+    $html = Gateway::button(['poweredBy' => ''] + $params + ['invoiceid' => 42, 'amount' => '10', 'currency' => 'EUR', 'returnurl' => 'https://x'], 'https://x/cb.php');
+    ok(strpos($html, 'Powered by') === false, 'switched off');
 });
 
 $t('button without keys says it is not set up', function () use ($params) {
@@ -396,6 +407,17 @@ $t('settings: API base must be https; default is the public API', function () {
 });
 
 $failed = 0;
+$t('powered-by line: on by default (also for installs from before the setting), off when switched off', function () {
+    $on = Gateway::poweredBy(Gateway::settings([]));
+    eq((bool) preg_match('#^<p class="crypto-powered-by" style="[^"<>]*">Powered by <a href="https://stegopay\.com" target="_blank" rel="noopener" style="[^"<>]*">StegoPay</a></p>$#', $on), true, $on);
+    foreach (['on', 'yes', '1'] as $v) {
+        eq(Gateway::poweredBy(Gateway::settings(['poweredBy' => $v] + [])), $on, var_export($v, true));
+    }
+    foreach (['', 'off', '0', 'no'] as $v) {
+        eq(Gateway::poweredBy(Gateway::settings(['poweredBy' => $v] + [])), '', var_export($v, true));
+    }
+});
+
 foreach ($tests as $name => $f) {
     try {
         $f();

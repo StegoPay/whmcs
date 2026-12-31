@@ -45,6 +45,8 @@ function stegopay_config()
         'acceptLate' => ['FriendlyName' => 'Accept late payments', 'Type' => 'yesno', 'Default' => 'on',
                          'Description' => 'Mark the invoice paid when the full amount arrives after the 30-minute price quote ran out. '
                              . 'Off: these are logged for you to check.'],
+        'poweredBy' => ['FriendlyName' => 'Powered by', 'Type' => 'yesno', 'Default' => 'on',
+                        'Description' => 'Show a small "Powered by StegoPay" line under the pay button on invoices.'],
         'usageNotes' => ['Type' => 'System', 'Value' => 'Prices are converted to US dollars with the exchange rates in '
             . 'Setup > Payments > Currencies, so USD must be set up there. Leave "Convert To For Processing" set to None. '
             . 'Refunds: use the invoice\'s Refund tab with "Add to Client\'s Credit Balance".'],

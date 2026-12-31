@@ -11,7 +11,8 @@ namespace StegoPay\Whmcs;
 
 final class Gateway
 {
-    const VERSION = '0.1.0';
+    const VERSION = '0.2.0';
+    const POWERED_BY_URL = 'https://stegopay.com';
     const MODULE = 'stegopay';
     const DEFAULT_API = 'https://api.stegopay.com';
     const MIN_USD = '0.50';
@@ -31,8 +32,23 @@ final class Gateway
             'key' => trim((string) ($test ? ($params['testApiKey'] ?? '') : ($params['liveApiKey'] ?? ''))),
             'secret' => trim((string) ($test ? ($params['testWebhookSecret'] ?? '') : ($params['liveWebhookSecret'] ?? ''))),
             'accept_late' => in_array($late, ['on', 'yes', '1', 'true'], true),
+            // on unless the merchant switched it off (a yes/no field saved unticked is '')
+            'powered_by' => in_array(strtolower((string) ($params['poweredBy'] ?? 'on')), ['on', 'yes', '1', 'true'], true),
             'api' => self::apiBase($base),
         ];
+    }
+
+    /**
+     * The small, muted "Powered by StegoPay" line shown under the payment option at checkout, or '' when the merchant
+     * switched it off. Fixed HTML: nothing in it comes from the shop or the buyer.
+     */
+    public static function poweredBy(array $s): string
+    {
+        if (empty($s['powered_by'])) {
+            return '';
+        }
+        return '<p class="crypto-powered-by" style="margin:4px 0 0;font-size:12px;line-height:1.4;opacity:.7">Powered by '
+            . '<a href="' . self::POWERED_BY_URL . '" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">StegoPay</a></p>';
     }
 
     private static function apiBase(string $base): string
@@ -76,7 +92,8 @@ final class Gateway
         foreach ($f as $k => $v) {
             $out .= '<input type="hidden" name="' . $h($k) . '" value="' . $h($v) . '">';
         }
-        return $out . '<button type="submit" class="btn btn-primary">' . $h($params['langpaynow'] ?? 'Pay now') . '</button></form>';
+        return $out . '<button type="submit" class="btn btn-primary">' . $h($params['langpaynow'] ?? 'Pay now') . '</button></form>'
+            . self::poweredBy($s);   // the small "Powered by StegoPay" line (fixed HTML), or '' when switched off
     }
 
     /** The pay button's POST: returns the checkout URL to redirect to. Throws \RuntimeException with a customer-safe message. */

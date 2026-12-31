@@ -13,7 +13,7 @@ signer holds the keys. Invoices are marked paid only from signed webhooks, after
    Test and live webhooks can share that URL.
 4. Start with **Test mode** on. Pay a test invoice, check it turns Paid, then switch to live.
 
-Customers see the payment method as **Cryptocurrency** (rename it in WHMCS if you like). Nothing on your invoice pages names StegoPay.
+Customers see the payment method as **Cryptocurrency** (rename it in WHMCS if you like). Under the pay button on the invoice there is a small, muted "Powered by StegoPay" line that links to stegopay.com. It is on by default; untick **Powered by** in the gateway settings to hide it.
 
 ## Currencies
 Prices are converted to US dollars with the exchange rates in **Setup > Payments > Currencies**, so USD must be set
