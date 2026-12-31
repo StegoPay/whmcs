@@ -3,6 +3,8 @@
 Your customers pay invoices in crypto on a hosted checkout. The money goes straight to your own wallets; your
 signer holds the keys. Invoices are marked paid only from signed webhooks, after the payment is re-read through the API.
 
+> **Beta.** Tested against StegoPay in test mode with a simulated WHMCS, not yet in a real WHMCS install. Start in test mode and tell us what breaks.
+
 ## Install
 1. Copy `modules/gateways/` into your WHMCS folder (it adds `stegopay.php`, `stegopay/` and `callback/stegopay.php`).
 2. **Setup > Payments > Payment Gateways > All Payment Gateways**: activate **StegoPay (crypto)**.
@@ -37,3 +39,6 @@ composer require illuminate/database                # once, anywhere
 php tests/bridge_db.php /path/to/vendor/autoload.php
 tests/e2e/run.sh /path/to/vendor/autoload.php       # module + callback on PHP's web server, stand-in WHMCS and API
 ```
+
+## License
+MIT. See [LICENSE](LICENSE).
